@@ -1,0 +1,29 @@
+{
+    "schemaVersion": 1,
+    "id": "vulkanmotion",
+    "version": "${version}",
+    "name": "Vulkan Motion",
+    "description": "Cinematic-quality motion blur mod for Minecraft with Vulkan support",
+    "authors": ["PavitraXD"],
+    "contact": {
+        "sources": "https://github.com/PavitraXD/Vulkan-Motion"
+    },
+    "license": "MIT",
+    "icon": "assets/vulkanmotion/icon.png",
+    "environment": "client",
+    "entrypoints": {
+        "client": ["com.vulkanmotion.VulkanMotion"],
+        "modmenu": ["com.vulkanmotion.config.ModMenuEntrypoint"]
+    },
+    "mixins": ["vulkanmotion.mixins.json"],
+    "depends": {
+        "fabricloader": ">=0.19.0",
+        "fabric-api": "*",
+        "minecraft": "1.21.11",
+        "java": ">=21"
+    },
+    "suggests": {
+        "sodium": "*",
+        "vulkanmod": "*"
+    }
+}

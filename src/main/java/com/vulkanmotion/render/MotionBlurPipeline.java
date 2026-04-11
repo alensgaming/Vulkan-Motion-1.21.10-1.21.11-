@@ -1,0 +1,321 @@
+package com.vulkanmotion.render;
+
+import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.resource.GraphicsResourceAllocator;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.vulkanmotion.config.ModConfig;
+import net.fabricmc.api.EnvType;
+import net.fabricmc.api.Environment;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.LevelTargetBundle;
+import net.minecraft.client.renderer.PostChain;
+import net.minecraft.resources.Identifier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+@Environment(EnvType.CLIENT)
+public class MotionBlurPipeline {
+    private static final Logger LOGGER = LoggerFactory.getLogger("VulkanMotion.MotionBlurPipeline");
+
+    private static final double TELEPORT_THRESHOLD = 10.0;
+    private static final float MOTION_DEADZONE = 0.03f;
+    private static final int MAX_MENU_BLUR_RADIUS = 14;
+
+    private static final Identifier MOTION_BLUR_SHADER = Identifier.parse("vulkanmotion:motion_blur");
+
+    private final FramebufferManager framebufferManager;
+    private final Minecraft client;
+
+    private static final Identifier[] DIRECTIONAL_EFFECTS_8 = new Identifier[] {
+        Identifier.parse("vulkanmotion:motion_blur_e"),
+        Identifier.parse("vulkanmotion:motion_blur_ne"),
+        Identifier.parse("vulkanmotion:motion_blur_n"),
+        Identifier.parse("vulkanmotion:motion_blur_nw"),
+        Identifier.parse("vulkanmotion:motion_blur_w"),
+        Identifier.parse("vulkanmotion:motion_blur_sw"),
+        Identifier.parse("vulkanmotion:motion_blur_s"),
+        Identifier.parse("vulkanmotion:motion_blur_se")
+    };
+
+    private static final Identifier[] DIRECTIONAL_EFFECTS_16 = new Identifier[] {
+        Identifier.parse("vulkanmotion:motion_blur_e"),
+        Identifier.parse("vulkanmotion:motion_blur_ene"),
+        Identifier.parse("vulkanmotion:motion_blur_ne"),
+        Identifier.parse("vulkanmotion:motion_blur_nne"),
+        Identifier.parse("vulkanmotion:motion_blur_n"),
+        Identifier.parse("vulkanmotion:motion_blur_nnw"),
+        Identifier.parse("vulkanmotion:motion_blur_nw"),
+        Identifier.parse("vulkanmotion:motion_blur_wnw"),
+        Identifier.parse("vulkanmotion:motion_blur_w"),
+        Identifier.parse("vulkanmotion:motion_blur_ssw"),
+        Identifier.parse("vulkanmotion:motion_blur_sw"),
+        Identifier.parse("vulkanmotion:motion_blur_ssw"),
+        Identifier.parse("vulkanmotion:motion_blur_s"),
+        Identifier.parse("vulkanmotion:motion_blur_sse"),
+        Identifier.parse("vulkanmotion:motion_blur_se"),
+        Identifier.parse("vulkanmotion:motion_blur_ese")
+    };
+
+    private boolean enabled = false;
+    private float smoothedIntensity = 0.0f;
+    private int appliedBlurRadius = 0;
+    private int originalMenuBlur = -1;
+    private boolean hasPositionSample = false;
+    private boolean missingEffectWarningLogged = false;
+
+    private float directionX = 0.0f;
+    private float directionY = 0.0f;
+    private float motionMagnitude = 0.0f;
+
+    private double lastCamX, lastCamY, lastCamZ;
+    private float lastYaw, lastPitch;
+
+    public MotionBlurPipeline(FramebufferManager framebufferManager) {
+        this.client = Minecraft.getInstance();
+        this.framebufferManager = framebufferManager;
+    }
+
+    public void onWorldRender() {
+        ModConfig config = ModConfig.get();
+        if (!config.enabled) {
+            disableAndRestore();
+            return;
+        }
+        if (checkResetConditions()) {
+            resetAccumulator();
+            return;
+        }
+
+        enabled = true;
+        sampleMotionVector();
+
+        float targetBlur = computeTargetIntensity(config);
+        float smoothing = 0.2f;
+        smoothedIntensity += (targetBlur - smoothedIntensity) * smoothing;
+        smoothedIntensity = clamp01(smoothedIntensity);
+    }
+
+    private boolean checkResetConditions() {
+        ModConfig config = ModConfig.get();
+        if (client.screen != null && config.shouldResetOnUI()) return true;
+        if (client.player != null && config.shouldResetOnTeleport()) {
+            double dx = client.player.getX() - lastCamX;
+            double dy = client.player.getY() - lastCamY;
+            double dz = client.player.getZ() - lastCamZ;
+            if ((dx * dx + dy * dy + dz * dz) > TELEPORT_THRESHOLD * TELEPORT_THRESHOLD) return true;
+            lastCamX = client.player.getX();
+            lastCamY = client.player.getY();
+            lastCamZ = client.player.getZ();
+        }
+        return false;
+    }
+
+    public boolean shouldApplyBlur() {
+        return enabled && smoothedIntensity > MOTION_DEADZONE;
+    }
+
+    public void applyBlur() {
+        if (!shouldApplyBlur()) return;
+        if (!RenderSystem.isOnRenderThread()) return;
+
+        try {
+            float directionalWeight = motionMagnitude;
+            if (directionalWeight <= MOTION_DEADZONE) {
+                restoreMenuBlurSetting();
+                return;
+            }
+
+            int blurRadius = Math.round(smoothedIntensity * MAX_MENU_BLUR_RADIUS);
+            blurRadius = Math.max(1, Math.min(MAX_MENU_BLUR_RADIUS, blurRadius));
+
+            applyDirectionalBlur(blurRadius);
+        } catch (Exception e) {
+            LOGGER.error("Error applying blur", e);
+            disableAndRestore();
+        }
+    }
+
+    private void captureOriginalMenuBlurIfNeeded() {
+        if (originalMenuBlur < 0 && client.options != null) {
+            originalMenuBlur = client.options.getMenuBackgroundBlurriness();
+        }
+    }
+
+    private void applyDirectionalBlur(int blurRadius) {
+        if (!RenderSystem.isOnRenderThread()) return;
+        
+        if (blurRadius <= 0) {
+            restoreMenuBlurSetting();
+            return;
+        }
+
+        captureOriginalMenuBlurIfNeeded();
+        
+        if (appliedBlurRadius != blurRadius) {
+            client.options.menuBackgroundBlurriness().set(blurRadius);
+            appliedBlurRadius = blurRadius;
+        }
+
+        int directions = ModConfig.get().blurDirections;
+        Identifier effectId = pickDirectionalEffect(directionX, directionY, directions);
+        
+        try {
+            PostChain postChain = client.getShaderManager().getPostChain(effectId, LevelTargetBundle.MAIN_TARGETS);
+            if (postChain != null) {
+                RenderTarget mainTarget = client.getMainRenderTarget();
+                if (mainTarget != null) {
+                    postChain.process(mainTarget, GraphicsResourceAllocator.UNPOOLED);
+                }
+            }
+        } catch (Exception e) {
+            LOGGER.warn("Directional blur failed", e);
+        }
+    }
+
+    private Identifier pickDirectionalEffect(float x, float y, int directions) {
+        if (Math.abs(x) < 0.0001f && Math.abs(y) < 0.0001f) {
+            return directions == 16 ? DIRECTIONAL_EFFECTS_16[0] : DIRECTIONAL_EFFECTS_8[0];
+        }
+        float angle = (float) Math.atan2(y, x);
+        float segment = (float) Math.PI * 2.0f / directions;
+        int index = Math.round(angle / segment);
+        index = Math.floorMod(index, directions);
+        return directions == 16 ? DIRECTIONAL_EFFECTS_16[index] : DIRECTIONAL_EFFECTS_8[index];
+    }
+
+    private void restoreMenuBlurSetting() {
+        if (client.options == null) return;
+        if (originalMenuBlur >= 0) {
+            int current = client.options.getMenuBackgroundBlurriness();
+            if (current != originalMenuBlur) {
+                client.options.menuBackgroundBlurriness().set(originalMenuBlur);
+            }
+        }
+        appliedBlurRadius = 0;
+    }
+
+    private float computeTargetIntensity(ModConfig config) {
+        float base = config.getBlurFactor();
+        float velocity = motionMagnitude;
+        
+        float velocityBoost = 1.0f + (velocity * 0.5f);
+        
+        return clamp01(base * velocity * velocityBoost);
+    }
+
+    private void sampleMotionVector() {
+        if (client.player == null) {
+            motionMagnitude = 0.0f;
+            directionX = 0.0f;
+            directionY = 0.0f;
+            return;
+        }
+
+        double px = client.player.getX();
+        double py = client.player.getY();
+        double pz = client.player.getZ();
+        float yaw = client.player.getYRot();
+        float pitch = client.player.getXRot();
+
+        if (!hasPositionSample) {
+            hasPositionSample = true;
+            lastCamX = px;
+            lastCamY = py;
+            lastCamZ = pz;
+            lastYaw = yaw;
+            lastPitch = pitch;
+            motionMagnitude = 0.0f;
+            directionX = 0.0f;
+            directionY = 0.0f;
+            return;
+        }
+
+        float dyaw = deltaAngle(lastYaw, yaw);
+        float dpitch = deltaAngle(lastPitch, pitch);
+
+        double dx = px - lastCamX;
+        double dy = py - lastCamY;
+        double dz = pz - lastCamZ;
+
+        float forwardMove = (float) (dx * -Math.sin(Math.toRadians(yaw)) + dz * -Math.cos(Math.toRadians(yaw)));
+        float rightMove = (float) (dx * Math.cos(Math.toRadians(yaw)) - dz * Math.sin(Math.toRadians(yaw)));
+        float verticalMove = (float) dy;
+        
+        boolean isSprinting = client.player.isSprinting();
+        float sprintBoost = isSprinting ? 1.4f : 1.0f;
+
+        float screenX = -dyaw * 1.2f + rightMove * 20.0f * sprintBoost;
+        float screenY = dpitch * 1.0f - verticalMove * 15.0f;
+
+        float magnitude = (float) Math.sqrt(screenX * screenX + screenY * screenY);
+        float targetMagnitude = clamp01(magnitude / 25.0f);
+        
+        motionMagnitude = motionMagnitude + (targetMagnitude - motionMagnitude) * 0.3f;
+        
+        if (magnitude > 0.0001f) {
+            directionX = screenX / magnitude;
+            directionY = screenY / magnitude;
+        }
+
+        lastCamX = px;
+        lastCamY = py;
+        lastCamZ = pz;
+        lastYaw = yaw;
+        lastPitch = pitch;
+    }
+
+    private float deltaAngle(float previous, float current) {
+        float delta = current - previous;
+        while (delta > 180.0f) delta -= 360.0f;
+        while (delta < -180.0f) delta += 360.0f;
+        return delta;
+    }
+
+    private float clamp01(float value) {
+        return Math.max(0.0f, Math.min(1.0f, value));
+    }
+
+    private void disableAndRestore() {
+        enabled = false;
+        smoothedIntensity = 0.0f;
+        directionX = 0.0f;
+        directionY = 0.0f;
+        motionMagnitude = 0.0f;
+        restoreMenuBlurSetting();
+    }
+
+    public void onResize() {
+        // No-op.
+    }
+
+    public void resetAccumulator() {
+        smoothedIntensity = 0.0f;
+        appliedBlurRadius = 0;
+        hasPositionSample = false;
+        directionX = 0.0f;
+        directionY = 0.0f;
+        motionMagnitude = 0.0f;
+        if (client.player != null) {
+            lastCamX = client.player.getX();
+            lastCamY = client.player.getY();
+            lastCamZ = client.player.getZ();
+            lastYaw = client.player.getYRot();
+            lastPitch = client.player.getXRot();
+        }
+        restoreMenuBlurSetting();
+    }
+
+    public void onWorldChange() { resetAccumulator(); }
+
+    public void onDisconnect() {
+        resetAccumulator();
+        enabled = false;
+    }
+
+    public boolean isEnabled() { return enabled; }
+
+    public void setEnabled(boolean enabled) {
+        this.enabled = enabled;
+        if (!enabled) resetAccumulator();
+    }
+}

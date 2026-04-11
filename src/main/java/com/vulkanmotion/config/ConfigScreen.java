@@ -1,0 +1,40 @@
+package com.vulkanmotion.config;
+
+import me.shedaniel.clothconfig2.api.ConfigBuilder;
+import me.shedaniel.clothconfig2.api.ConfigCategory;
+import me.shedaniel.clothconfig2.api.ConfigEntryBuilder;
+import net.fabricmc.api.EnvType;
+import net.fabricmc.api.Environment;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+
+@Environment(EnvType.CLIENT)
+public class ConfigScreen {
+
+    public static Screen create(Screen parent) {
+        ModConfig config = ModConfig.get();
+
+        ConfigBuilder builder = ConfigBuilder.create()
+            .setParentScreen(parent)
+            .setTitle(Component.literal("Vulkan Motion"))
+            .setSavingRunnable(config::save);
+
+        ConfigEntryBuilder eb = builder.entryBuilder();
+
+        ConfigCategory general = builder.getOrCreateCategory(Component.literal("Motion Blur"));
+        general.addEntry(eb.startBooleanToggle(Component.literal("Enabled"), config.enabled)
+            .setDefaultValue(true).setSaveConsumer(v -> config.enabled = v).build());
+        general.addEntry(eb.startIntSlider(Component.literal("Blur Strength"), config.blurStrength, 0, 100)
+            .setDefaultValue(50).setSaveConsumer(v -> config.blurStrength = v).build());
+        general.addEntry(eb.startIntSlider(Component.literal("Blur Directions"), config.blurDirections, 8, 16)
+            .setDefaultValue(16).setSaveConsumer(v -> config.blurDirections = v).build());
+
+        ConfigCategory triggers = builder.getOrCreateCategory(Component.literal("Triggers"));
+        triggers.addEntry(eb.startBooleanToggle(Component.literal("Reset on UI"), config.resetOnUI)
+            .setDefaultValue(true).setSaveConsumer(v -> config.resetOnUI = v).build());
+        triggers.addEntry(eb.startBooleanToggle(Component.literal("Reset on Teleport"), config.resetOnTeleport)
+            .setDefaultValue(true).setSaveConsumer(v -> config.resetOnTeleport = v).build());
+
+        return builder.build();
+    }
+}
