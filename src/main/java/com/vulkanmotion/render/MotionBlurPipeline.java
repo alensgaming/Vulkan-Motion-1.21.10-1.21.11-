@@ -271,22 +271,18 @@ public class MotionBlurPipeline {
         float velocityMagnitude = (float) Math.sqrt(smoothedVelocityX * smoothedVelocityX + smoothedVelocityY * smoothedVelocityY);
 
         float motionNorm = clamp(0.0f, 1.0f, velocityMagnitude / MAX_EXPECTED_MOTION);
-        float smoothMotion = (float) Math.pow(motionNorm, MOTION_CURVE_POWER);
+        
+        float baseIntensity = motionNorm;
 
-        float baseIntensity = Math.max(MIN_BLUR_FLOOR, smoothMotion);
+        float shakeBoost = 1.0f + (cameraShakeIntensity * config.shakeSensitivity * 0.5f);
 
-        boolean isSprinting = client.player != null && client.player.isSprinting();
-        float sprintBoost = isSprinting ? 1.4f : 1.0f;
-
-        float shakeBoost = 1.0f + (cameraShakeIntensity * config.shakeSensitivity);
-
-        float finalIntensity = baseIntensity * config.getBlurFactor() * sprintBoost * shakeBoost;
+        float finalIntensity = baseIntensity * config.getBlurFactor() * shakeBoost;
 
         return clamp(0.0f, 1.0f, finalIntensity);
     }
 
     public boolean shouldApplyBlur() {
-        return smoothedIntensity > MIN_VELOCITY_THRESHOLD;
+        return smoothedIntensity > 0.05f;
     }
 
     private static final Identifier[] DIRECTIONAL_EFFECTS = new Identifier[] {
