@@ -310,19 +310,15 @@ public class MotionBlurPipeline {
         if (!shouldApplyBlur()) return;
         
         try {
-            float velX = smoothedVelocityX;
-            float velY = smoothedVelocityY;
-            float intensity = smoothedIntensity;
-            
             if (cachedPostChain == null) {
                 cachedPostChain = client.getShaderManager().getPostChain(BLUR_EFFECT, LevelTargetBundle.MAIN_TARGETS);
             }
             
-            if (cachedPostChain == null) return;
-            
-            RenderTarget target = client.getMainRenderTarget();
-            if (target != null) {
-                cachedPostChain.process(target, GraphicsResourceAllocator.UNPOOLED);
+            if (cachedPostChain != null) {
+                RenderTarget target = client.getMainRenderTarget();
+                if (target != null) {
+                    cachedPostChain.process(target, GraphicsResourceAllocator.UNPOOLED);
+                }
             }
         } catch (Exception e) {
             cachedPostChain = null;
