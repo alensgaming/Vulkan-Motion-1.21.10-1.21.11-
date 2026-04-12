@@ -163,26 +163,6 @@ public class MotionBlurPipeline {
     }
 
     private boolean checkResetConditions() {
-        ModConfig config = ModConfig.get();
-
-        if (client.screen != null && config.shouldResetOnUI()) return true;
-
-        if (client.player != null && config.shouldResetOnTeleport() && hasPreviousState) {
-            float dx = (float)(client.player.getX() - prevPlayerX);
-            float dy = (float)(client.player.getY() - prevPlayerY);
-            float dz = (float)(client.player.getZ() - prevPlayerZ);
-            float dist = dx * dx + dy * dy + dz * dz;
-            if (dist > TELEPORT_THRESHOLD * TELEPORT_THRESHOLD) {
-                return true;
-            }
-        }
-
-        Level currentDimension = client.level;
-        if (currentDimension != null && lastDimension != null && currentDimension != lastDimension) {
-            return true;
-        }
-        lastDimension = currentDimension;
-
         return false;
     }
 
