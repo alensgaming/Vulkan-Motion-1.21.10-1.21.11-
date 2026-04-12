@@ -1,0 +1,39 @@
+{
+  "targets": {
+    "blur": {}
+  },
+  "passes": [
+    {
+      "intarget": "minecraft:main",
+      "outtarget": "blur",
+      "vertex_shader": "vulkanmotion:motion_blur",
+      "fragment_shader": "vulkanmotion:motion_blur",
+      "uniforms": [
+        {
+          "name": "Velocity",
+          "values": [0.0, 0.0]
+        },
+        {
+          "name": "BlurStrength",
+          "values": [0.0]
+        }
+      ]
+    },
+    {
+      "intarget": "blur",
+      "outtarget": "minecraft:main",
+      "vertex_shader": "vulkanmotion:motion_blur",
+      "fragment_shader": "vulkanmotion:motion_blur",
+      "uniforms": [
+        {
+          "name": "Velocity",
+          "values": [0.0, 0.0]
+        },
+        {
+          "name": "BlurStrength",
+          "values": [0.0]
+        }
+      ]
+    }
+  ]
+}

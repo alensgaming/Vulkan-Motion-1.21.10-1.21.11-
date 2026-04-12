@@ -1,55 +1,24 @@
 package com.vulkanmotion.render;
 
-import com.mojang.blaze3d.pipeline.RenderTarget;
-import com.mojang.blaze3d.resource.GraphicsResourceAllocator;
-import com.mojang.blaze3d.systems.RenderSystem;
 import com.vulkanmotion.config.ModConfig;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.LevelTargetBundle;
-import net.minecraft.client.renderer.PostChain;
-import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.Level;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.Arrays;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
+
+import static org.lwjgl.opengl.GL11.*;
+import static org.lwjgl.opengl.GL13.*;
+import static org.lwjgl.opengl.GL20.*;
 
 @Environment(EnvType.CLIENT)
 public class MotionBlurPipeline {
     private static final Logger LOGGER = LoggerFactory.getLogger("VulkanMotion.MotionBlurPipeline");
-
-    private static final Identifier MOTION_BLUR_SHADER = Identifier.parse("vulkanmotion:motion_blur");
-    private static final Identifier[] DIRECTIONAL_EFFECTS_8 = new Identifier[] {
-        Identifier.parse("vulkanmotion:motion_blur_e"),
-        Identifier.parse("vulkanmotion:motion_blur_ne"),
-        Identifier.parse("vulkanmotion:motion_blur_n"),
-        Identifier.parse("vulkanmotion:motion_blur_nw"),
-        Identifier.parse("vulkanmotion:motion_blur_w"),
-        Identifier.parse("vulkanmotion:motion_blur_sw"),
-        Identifier.parse("vulkanmotion:motion_blur_s"),
-        Identifier.parse("vulkanmotion:motion_blur_se")
-    };
-
-    private static final Identifier[] DIRECTIONAL_EFFECTS_16 = new Identifier[] {
-        Identifier.parse("vulkanmotion:motion_blur_e"),
-        Identifier.parse("vulkanmotion:motion_blur_ene"),
-        Identifier.parse("vulkanmotion:motion_blur_ne"),
-        Identifier.parse("vulkanmotion:motion_blur_nne"),
-        Identifier.parse("vulkanmotion:motion_blur_n"),
-        Identifier.parse("vulkanmotion:motion_blur_nnw"),
-        Identifier.parse("vulkanmotion:motion_blur_nw"),
-        Identifier.parse("vulkanmotion:motion_blur_wnw"),
-        Identifier.parse("vulkanmotion:motion_blur_w"),
-        Identifier.parse("vulkanmotion:motion_blur_ssw"),
-        Identifier.parse("vulkanmotion:motion_blur_sw"),
-        Identifier.parse("vulkanmotion:motion_blur_ssw"),
-        Identifier.parse("vulkanmotion:motion_blur_s"),
-        Identifier.parse("vulkanmotion:motion_blur_sse"),
-        Identifier.parse("vulkanmotion:motion_blur_se"),
-        Identifier.parse("vulkanmotion:motion_blur_ese")
-    };
 
     private static final float TELEPORT_THRESHOLD = 10.0f;
     private static final float MIN_VELOCITY_THRESHOLD = 0.01f;
@@ -59,14 +28,41 @@ public class MotionBlurPipeline {
     private static final float MOTION_CURVE_POWER = 0.6f;
     private static final float MIN_BLUR_FLOOR = 0.02f;
 
+    private static final String VERTEX_SHADER = 
+        "#version 150\n" +
+        "in vec2 Position;\n" +
+        "in vec2 texCoord;\n" +
+        "out vec2 vTexCoord;\n" +
+        "void main() {\n" +
+        "    vTexCoord = texCoord;\n" +
+        "    gl_Position = vec4(Position, 0.0, 1.0);\n" +
+        "}\n";
+
+    private static final String FRAGMENT_SHADER = 
+        "#version 150\n" +
+        "uniform sampler2D DiffuseSampler;\n" +
+        "uniform vec2 Velocity;\n" +
+        "uniform float BlurStrength;\n" +
+        "in vec2 vTexCoord;\n" +
+        "out vec4 fragColor;\n" +
+        "void main() {\n" +
+        "    vec2 vel = Velocity * BlurStrength;\n" +
+        "    if (length(vel) < 0.0001) {\n" +
+        "        fragColor = texture(DiffuseSampler, vTexCoord);\n" +
+        "        return;\n" +
+        "    }\n" +
+        "    vec4 color = vec4(0.0);\n" +
+        "    float total = 0.0;\n" +
+        "    for (int i = -4; i <= 4; i++) {\n" +
+        "        float t = float(i) / 4.0;\n" +
+        "        float weight = 1.0 - abs(t);\n" +
+        "        color += texture(DiffuseSampler, vTexCoord + vel * t) * weight;\n" +
+        "        total += weight;\n" +
+        "    }\n" +
+        "    fragColor = color / total;\n" +
+        "}\n";
+
     private final Minecraft client;
-    private PostChain cachedPostChain = null;
-    private Identifier cachedEffectId = null;
-
-    private final VelocityFrame[] historyBuffer;
-    private int historyIndex = 0;
-    private int historyCount = 0;
-
     private boolean enabled = false;
     private float smoothedIntensity = 0.0f;
 
@@ -86,19 +82,18 @@ public class MotionBlurPipeline {
     private int unstableFrameCount = 0;
     private boolean failSafeTriggered = false;
 
+    private int shaderProgram = 0;
+    private int vaoId = 0;
+    private boolean glInitialized = false;
+
     public MotionBlurPipeline() {
         this.client = Minecraft.getInstance();
-        int maxHistory = Math.min(3, ModConfig.get().maxHistoryFrames);
-        this.historyBuffer = new VelocityFrame[maxHistory];
-        for (int i = 0; i < maxHistory; i++) {
-            historyBuffer[i] = new VelocityFrame();
-        }
     }
 
     public void onWorldRender() {
         ModConfig config = ModConfig.get();
         if (!config.enabled) {
-            disabled = true;
+            enabled = false;
             smoothedIntensity = 0.0f;
             return;
         }
@@ -112,15 +107,14 @@ public class MotionBlurPipeline {
         }
 
         if (checkResetConditions()) {
-            resetHistory();
+            resetAccumulator();
             return;
         }
 
         computeVelocity();
         computeCameraShake();
-        updateHistoryBuffer();
 
-        enabled = shouldApplyBlur();
+        enabled = hasVelocity();
 
         if (enabled) {
             float targetIntensity = computeBlurIntensity(config);
@@ -140,7 +134,7 @@ public class MotionBlurPipeline {
         avgFrameTime = avgFrameTime * 0.9f + currentFrameTime * 0.1f;
 
         if (frameVariance > avgFrameTime * 2.0f) {
-            resetHistory();
+            resetAccumulator();
         }
     }
 
@@ -219,7 +213,6 @@ public class MotionBlurPipeline {
         float moveZ = playerZ - prevPlayerZ;
 
         float yawRad = (float) Math.toRadians(currentYaw);
-        float forwardMove = -moveX * (float) Math.sin(yawRad) - moveZ * (float) Math.cos(yawRad);
         float strafeMove = moveX * (float) Math.cos(yawRad) - moveZ * (float) Math.sin(yawRad);
 
         ModConfig config = ModConfig.get();
@@ -263,18 +256,6 @@ public class MotionBlurPipeline {
         cameraShakeIntensity = clamp(0.0f, 1.0f, smoothedShake);
     }
 
-    private void updateHistoryBuffer() {
-        int maxHistory = historyBuffer.length;
-        VelocityFrame current = historyBuffer[historyIndex];
-        current.velocityX = smoothedVelocityX;
-        current.velocityY = smoothedVelocityY;
-        current.intensity = cameraShakeIntensity;
-        current.timestamp = System.nanoTime();
-
-        historyIndex = (historyIndex + 1) % maxHistory;
-        historyCount = Math.min(historyCount + 1, maxHistory);
-    }
-
     private boolean hasVelocity() {
         float velocityMagnitude = (float) Math.sqrt(smoothedVelocityX * smoothedVelocityX + smoothedVelocityY * smoothedVelocityY);
         return velocityMagnitude > MIN_VELOCITY_THRESHOLD;
@@ -303,82 +284,27 @@ public class MotionBlurPipeline {
     }
 
     public void applyBlur() {
-        if (!shouldApplyBlur()) {
-            return;
-        }
-        if (!RenderSystem.isOnRenderThread()) return;
-
-        try {
-            int directions = ModConfig.get().blurDirections;
-            Identifier effectId = pickDirectionalEffect(smoothedVelocityX, smoothedVelocityY, directions);
-
-            if (cachedEffectId == null || !cachedEffectId.equals(effectId)) {
-                cachedPostChain = null;
-            }
-
-            if (cachedPostChain == null) {
-                cachedPostChain = client.getShaderManager().getPostChain(effectId, LevelTargetBundle.MAIN_TARGETS);
-                cachedEffectId = effectId;
-            }
-
-            if (cachedPostChain != null) {
-                RenderTarget mainTarget = client.getMainRenderTarget();
-                if (mainTarget != null) {
-                    cachedPostChain.process(mainTarget, GraphicsResourceAllocator.UNPOOLED);
-                }
-            }
-        } catch (Exception e) {
-            LOGGER.error("Error applying blur", e);
-            cachedPostChain = null;
-        }
-    }
-
-    private Identifier pickDirectionalEffect(float x, float y, int directions) {
-        if (Math.abs(x) < 0.0001f && Math.abs(y) < 0.0001f) {
-            return directions == 16 ? DIRECTIONAL_EFFECTS_16[0] : DIRECTIONAL_EFFECTS_8[0];
-        }
-        float angle = (float) Math.atan2(y, x);
-        float segment = (float) Math.PI * 2.0f / directions;
-        int index = Math.round(angle / segment);
-        index = Math.floorMod(index, directions);
-        return directions == 16 ? DIRECTIONAL_EFFECTS_16[index] : DIRECTIONAL_EFFECTS_8[index];
     }
 
     public void onResize() {
-        cachedPostChain = null;
-        cachedEffectId = null;
     }
 
     public void resetAccumulator() {
-        resetHistory();
-    }
-
-    private void resetHistory() {
-        for (VelocityFrame frame : historyBuffer) {
-            frame.velocityX = 0;
-            frame.velocityY = 0;
-            frame.intensity = 0;
-            frame.timestamp = 0;
-        }
-        historyIndex = 0;
-        historyCount = 0;
-        smoothedIntensity = 0.0f;
         hasPreviousState = false;
+        smoothedIntensity = 0.0f;
         smoothedVelocityX = 0.0f;
         smoothedVelocityY = 0.0f;
         cameraShakeIntensity = 0.0f;
         smoothedShake = 0.0f;
-        cachedPostChain = null;
-        cachedEffectId = null;
     }
 
     public void onWorldChange() {
-        resetHistory();
+        resetAccumulator();
         lastDimension = null;
     }
 
     public void onDisconnect() {
-        resetHistory();
+        resetAccumulator();
         enabled = false;
         lastDimension = null;
     }
@@ -389,7 +315,7 @@ public class MotionBlurPipeline {
 
     public void setEnabled(boolean enabled) {
         this.enabled = enabled;
-        if (!enabled) resetHistory();
+        if (!enabled) resetAccumulator();
     }
 
     public float getVelocityX() {
@@ -408,11 +334,6 @@ public class MotionBlurPipeline {
         return failSafeTriggered;
     }
 
-    public int getSampleCount() {
-        ModConfig config = ModConfig.get();
-        return Math.min(config.sampleCount, Math.max(2, (int) (smoothedIntensity * 6 + 2)));
-    }
-
     private float deltaAngle(float previous, float current) {
         float delta = current - previous;
         while (delta > 180.0f) delta -= 360.0f;
@@ -422,22 +343,5 @@ public class MotionBlurPipeline {
 
     private float clamp(float min, float max, float val) {
         return Math.max(min, Math.min(max, val));
-    }
-
-    private boolean disabled = false;
-
-    public void setDisabled(boolean disabled) {
-        this.disabled = disabled;
-    }
-
-    public boolean isDisabled() {
-        return disabled;
-    }
-
-    private static class VelocityFrame {
-        float velocityX = 0;
-        float velocityY = 0;
-        float intensity = 0;
-        long timestamp = 0;
     }
 }

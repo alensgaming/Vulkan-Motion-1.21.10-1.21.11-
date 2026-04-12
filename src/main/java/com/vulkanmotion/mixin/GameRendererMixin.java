@@ -44,10 +44,10 @@ public abstract class GameRendererMixin {
         at = @At(
             value = "INVOKE",
             target = "Lnet/minecraft/client/gui/Gui;render(Lnet/minecraft/client/gui/GuiGraphics;Lnet/minecraft/client/DeltaTracker;)V",
-            shift = At.Shift.BEFORE
+            shift = At.Shift.AFTER
         )
     )
-    private void onBeforeHudRender(DeltaTracker tickCounter, boolean renderLevel, CallbackInfo ci) {
+    private void onAfterHudRender(DeltaTracker tickCounter, boolean renderLevel, CallbackInfo ci) {
         if (minecraft.level == null || minecraft.player == null) return;
         if (!RendererDetector.checkSafeToRender()) return;
         if (!ModConfig.get().enabled) return;
