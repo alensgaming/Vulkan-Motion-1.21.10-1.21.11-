@@ -20,9 +20,12 @@ public class MotionBlurPipeline {
 
     private static final double TELEPORT_THRESHOLD = 10.0;
     private static final int MAX_MENU_BLUR_RADIUS = 14;
-    private static final float MIN_VELOCITY_FOR_BLUR = 0.15f;
-    private static final float SUDDEN_MOTION_THRESHOLD = 0.8f;
-    private static final int IDLE_FRAMES_TO_RESET = 3;
+    private static final float MIN_BLUR_FLOOR = 0.03f;
+    private static final float MAX_EXPECTED_MOTION = 1.0f;
+    private static final float MOTION_CURVE_POWER = 0.6f;
+    private static final float MOTION_SMOOTHING = 0.25f;
+    private static final float MIN_VELOCITY_FOR_BLUR = 0.02f;
+    private static final float SUDDEN_MOTION_THRESHOLD = 0.9f;
 
     private static final Identifier MOTION_BLUR_SHADER = Identifier.parse("vulkanmotion:motion_blur");
 
@@ -69,8 +72,7 @@ public class MotionBlurPipeline {
     private float directionX = 0.0f;
     private float directionY = 0.0f;
     private float motionMagnitude = 0.0f;
-    private float prevMotionMagnitude = 0.0f;
-    private int idleFrameCounter = 0;
+    private float smoothedMotion = 0.0f;
 
     private double lastCamX, lastCamY, lastCamZ;
     private float lastYaw, lastPitch;
@@ -106,21 +108,12 @@ public class MotionBlurPipeline {
 
         float targetBlur = computeTargetIntensity(config);
         
-        float motionDelta = Math.abs(motionMagnitude - prevMotionMagnitude);
+        float motionDelta = Math.abs(motionMagnitude - smoothedMotion);
         
-        if (motionMagnitude < config.motionThreshold) {
-            idleFrameCounter++;
-            if (idleFrameCounter >= IDLE_FRAMES_TO_RESET) {
-                smoothedIntensity = 0.0f;
-            }
-        } else {
-            idleFrameCounter = 0;
-            float smoothing = motionDelta > 0.3f ? 0.4f : 0.2f;
-            smoothedIntensity += (targetBlur - smoothedIntensity) * smoothing;
-        }
-        
+        float smoothing = Math.min(0.4f, MOTION_SMOOTHING + motionDelta * 0.3f);
+        smoothedMotion += (motionMagnitude - smoothedMotion) * smoothing;
+        smoothedIntensity = computeTargetIntensity(config);
         smoothedIntensity = clamp01(smoothedIntensity);
-        prevMotionMagnitude = motionMagnitude;
     }
 
     private void trackFrameTime() {
@@ -136,7 +129,7 @@ public class MotionBlurPipeline {
     }
 
     private boolean checkSuddenMotion() {
-        float motionDelta = Math.abs(motionMagnitude - prevMotionMagnitude);
+        float motionDelta = Math.abs(motionMagnitude - smoothedMotion);
         return motionDelta > SUDDEN_MOTION_THRESHOLD;
     }
 
@@ -167,8 +160,7 @@ public class MotionBlurPipeline {
     }
 
     public boolean shouldApplyBlur() {
-        ModConfig config = ModConfig.get();
-        return enabled && motionMagnitude >= config.motionThreshold && smoothedIntensity > MIN_VELOCITY_FOR_BLUR;
+        return enabled && motionMagnitude > MIN_VELOCITY_FOR_BLUR && smoothedIntensity > MIN_VELOCITY_FOR_BLUR;
     }
 
     public void applyBlur() {
@@ -179,11 +171,6 @@ public class MotionBlurPipeline {
         if (!RenderSystem.isOnRenderThread()) return;
 
         try {
-            if (motionMagnitude < ModConfig.get().motionThreshold) {
-                restoreMenuBlurSetting();
-                return;
-            }
-
             int blurRadius = Math.round(smoothedIntensity * MAX_MENU_BLUR_RADIUS);
             blurRadius = Math.max(1, Math.min(MAX_MENU_BLUR_RADIUS, blurRadius));
 
@@ -257,12 +244,16 @@ public class MotionBlurPipeline {
         float base = config.getBlurFactor();
         float velocity = motionMagnitude;
         
-        float quadraticCurve = velocity * velocity;
-        float cinematicCurve = (float) Math.pow(quadraticCurve, 1.5);
+        float motionNorm = clamp01(velocity / MAX_EXPECTED_MOTION);
         
-        float velocityBoost = 1.0f + (velocity * 0.5f);
+        float smoothMotion = (float) Math.pow(motionNorm, MOTION_CURVE_POWER);
         
-        return clamp01(base * cinematicCurve * velocityBoost);
+        float blurStrength = Math.max(MIN_BLUR_FLOOR, smoothMotion);
+        
+        boolean isSprinting = client.player != null && client.player.isSprinting();
+        float sprintBoost = isSprinting ? 1.4f : 1.0f;
+        
+        return clamp01(blurStrength * base * sprintBoost);
     }
 
     private void sampleMotionVector() {
@@ -336,11 +327,10 @@ public class MotionBlurPipeline {
     private void disableAndRestore() {
         enabled = false;
         smoothedIntensity = 0.0f;
+        smoothedMotion = 0.0f;
         directionX = 0.0f;
         directionY = 0.0f;
         motionMagnitude = 0.0f;
-        prevMotionMagnitude = 0.0f;
-        idleFrameCounter = 0;
         restoreMenuBlurSetting();
     }
 
@@ -349,13 +339,12 @@ public class MotionBlurPipeline {
 
     public void resetAccumulator() {
         smoothedIntensity = 0.0f;
+        smoothedMotion = 0.0f;
         appliedBlurRadius = 0;
         hasPositionSample = false;
         directionX = 0.0f;
         directionY = 0.0f;
         motionMagnitude = 0.0f;
-        prevMotionMagnitude = 0.0f;
-        idleFrameCounter = 0;
         if (client.player != null) {
             lastCamX = client.player.getX();
             lastCamY = client.player.getY();
