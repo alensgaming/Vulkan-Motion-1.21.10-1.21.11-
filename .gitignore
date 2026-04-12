@@ -21,4 +21,4 @@ Thumbs.db
 *.log
 
 # Local config
-*.properties
+# Note: gradle.properties is tracked
