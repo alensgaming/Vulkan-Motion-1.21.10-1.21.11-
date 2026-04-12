@@ -308,6 +308,7 @@ public class MotionBlurPipeline {
     };
 
     private net.minecraft.client.renderer.PostChain cachedPostChain = null;
+    private int lastRadius = -1;
 
     public void applyBlur() {
         if (!shouldApplyBlur()) return;
@@ -316,38 +317,45 @@ public class MotionBlurPipeline {
             float velX = smoothedVelocityX;
             float velY = smoothedVelocityY;
             
-            LOGGER.debug("Applying blur: vel=({},{}), intensity={}", velX, velY, smoothedIntensity);
-            
             float angle = 0;
             if (Math.abs(velX) > 0.0001f || Math.abs(velY) > 0.0001f) {
                 angle = (float) Math.toDegrees(Math.atan2(velY, velX));
             }
             
-            int index = Math.round(angle / 22.5f);
-            index = ((index % 16) + 16) % 16;
+            int dirIndex = Math.round(angle / 22.5f);
+            dirIndex = ((dirIndex % 16) + 16) % 16;
             
-            Identifier effectId = DIRECTIONAL_EFFECTS[index % DIRECTIONAL_EFFECTS.length];
+            float radiusFloat = smoothedIntensity * 10.0f;
+            int radius = (int) radiusFloat;
+            if (radius < 1) radius = 1;
+            if (radius > 10) radius = 10;
             
-            if (cachedPostChain == null) {
+            Identifier effectId = Identifier.parse("vulkanmotion:motion_blur_" + getDirectionName(dirIndex) + "_" + radius);
+            
+            if (cachedPostChain == null || lastRadius != radius) {
                 cachedPostChain = client.getShaderManager().getPostChain(effectId, LevelTargetBundle.MAIN_TARGETS);
-                LOGGER.info("Loaded blur shader: {}, intensity={}", effectId, smoothedIntensity);
+                lastRadius = radius;
+                LOGGER.debug("Loaded blur shader: {} radius={}", effectId, radius);
             }
             
             if (cachedPostChain == null) {
-                LOGGER.warn("PostChain is null for: {}", effectId);
                 return;
             }
             
             RenderTarget target = client.getMainRenderTarget();
             if (target != null) {
                 cachedPostChain.process(target, GraphicsResourceAllocator.UNPOOLED);
-            } else {
-                LOGGER.warn("Main render target is null");
             }
         } catch (Exception e) {
             LOGGER.error("Error applying blur", e);
             cachedPostChain = null;
+            lastRadius = -1;
         }
+    }
+    
+    private String getDirectionName(int index) {
+        String[] dirs = {"e","ne","n","nw","w","sw","s","se","ene","nne","nnw","wnw","ssw","sse","ese","e"};
+        return dirs[Math.abs(index) % dirs.length];
     }
 
     public void onResize() {
