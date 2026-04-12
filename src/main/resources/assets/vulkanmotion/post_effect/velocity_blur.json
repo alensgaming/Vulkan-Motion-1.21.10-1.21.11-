@@ -1,0 +1,96 @@
+{
+  "targets": {
+    "velocity": {
+      "width": "window",
+      "height": "window",
+      "depth": false
+    },
+    "history0": {
+      "width": "window",
+      "height": "window",
+      "depth": false
+    },
+    "history1": {
+      "width": "window",
+      "height": "window",
+      "depth": false
+    },
+    "blur_temp": {
+      "width": "window",
+      "height": "window",
+      "depth": false
+    }
+  },
+  "passes": [
+    {
+      "name": "velocity_pass",
+      "intarget": "minecraft:main",
+      "outtarget": "velocity",
+      "vertex_shader": "vulkanmotion:core/velocity_blur",
+      "fragment_shader": "vulkanmotion:core/velocity_buffer",
+      "uniforms": [
+        {
+          "name": "ScreenSize",
+          "values": [1920.0, 1080.0]
+        },
+        {
+          "name": "VelocityScale",
+          "values": [1.0]
+        }
+      ]
+    },
+    {
+      "name": "motion_blur",
+      "intarget": "minecraft:main",
+      "outtarget": "blur_temp",
+      "vertex_shader": "vulkanmotion:core/velocity_blur",
+      "fragment_shader": "vulkanmotion:core/velocity_blur",
+      "uniforms": [
+        {
+          "name": "BlurStrength",
+          "values": [0.5]
+        },
+        {
+          "name": "TemporalWeight",
+          "values": [0.3]
+        },
+        {
+          "name": "EdgeThreshold",
+          "values": [0.01]
+        },
+        {
+          "name": "Resolution",
+          "values": [1920.0, 1080.0]
+        },
+        {
+          "name": "Time",
+          "values": [0.0]
+        }
+      ]
+    },
+    {
+      "name": "temporal_accum",
+      "intarget": "blur_temp",
+      "outtarget": "history0",
+      "vertex_shader": "vulkanmotion:core/velocity_blur",
+      "fragment_shader": "vulkanmotion:core/velocity_blur",
+      "uniforms": [
+        {
+          "name": "BlurStrength",
+          "values": [0.0]
+        },
+        {
+          "name": "TemporalWeight",
+          "values": [0.5]
+        }
+      ]
+    },
+    {
+      "name": "output",
+      "intarget": "blur_temp",
+      "outtarget": "minecraft:main",
+      "vertex_shader": "vulkanmotion:core/velocity_blur",
+      "fragment_shader": "minecraft:post/blit"
+    }
+  ]
+}
