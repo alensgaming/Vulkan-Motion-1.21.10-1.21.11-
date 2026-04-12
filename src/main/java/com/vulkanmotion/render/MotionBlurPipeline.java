@@ -303,10 +303,30 @@ public class MotionBlurPipeline {
         Identifier.parse("vulkanmotion:motion_blur_ese")
     };
 
+    private static final Identifier BLUR_EFFECT = Identifier.parse("vulkanmotion:motion_blur_e_4");
     private net.minecraft.client.renderer.PostChain cachedPostChain = null;
-    private int lastRadius = -1;
 
     public void applyBlur() {
+        if (!shouldApplyBlur()) return;
+        
+        try {
+            float velX = smoothedVelocityX;
+            float velY = smoothedVelocityY;
+            float intensity = smoothedIntensity;
+            
+            if (cachedPostChain == null) {
+                cachedPostChain = client.getShaderManager().getPostChain(BLUR_EFFECT, LevelTargetBundle.MAIN_TARGETS);
+            }
+            
+            if (cachedPostChain == null) return;
+            
+            RenderTarget target = client.getMainRenderTarget();
+            if (target != null) {
+                cachedPostChain.process(target, GraphicsResourceAllocator.UNPOOLED);
+            }
+        } catch (Exception e) {
+            cachedPostChain = null;
+        }
     }
     
     private String getDirectionName(int index) {
