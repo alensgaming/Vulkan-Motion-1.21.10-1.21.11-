@@ -295,15 +295,16 @@ public class MotionBlurPipeline {
         Identifier.parse("vulkanmotion:motion_blur_ese")
     };
 
-    private static final Identifier BLUR_EFFECT = Identifier.parse("vulkanmotion:motion_blur_e_1");
+    private static final Identifier BLUR_EFFECT = Identifier.parse("vulkanmotion:motion_blur_e_2");
     private net.minecraft.client.renderer.PostChain cachedPostChain = null;
 
     public void applyBlur() {
         if (!shouldApplyBlur()) return;
-        if (cachedPostChain != null) return;
         
         try {
-            cachedPostChain = client.getShaderManager().getPostChain(BLUR_EFFECT, LevelTargetBundle.MAIN_TARGETS);
+            if (cachedPostChain == null) {
+                cachedPostChain = client.getShaderManager().getPostChain(BLUR_EFFECT, LevelTargetBundle.MAIN_TARGETS);
+            }
             
             if (cachedPostChain != null) {
                 RenderTarget target = client.getMainRenderTarget();
