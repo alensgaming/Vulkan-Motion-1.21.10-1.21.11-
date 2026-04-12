@@ -1,0 +1,38 @@
+{
+  "targets": {
+    "blur_h": {},
+    "blur_v": {}
+  },
+  "passes": [
+    {
+      "intarget": "minecraft:main",
+      "outtarget": "blur_h",
+      "vertices": "vulkanmotion:screenquad_vs",
+      "fragmentShader": "vulkanmotion:horizontal_blur",
+      "uniforms": [
+        {
+          "name": "BlurRadius",
+          "values": [0.0]
+        }
+      ]
+    },
+    {
+      "intarget": "blur_h",
+      "outtarget": "blur_v",
+      "vertices": "vulkanmotion:screenquad_vs",
+      "fragmentShader": "vulkanmotion:vertical_blur",
+      "uniforms": [
+        {
+          "name": "BlurRadius",
+          "values": [0.0]
+        }
+      ]
+    },
+    {
+      "intarget": "blur_v",
+      "outtarget": "minecraft:main",
+      "vertices": "vulkanmotion:screenquad_vs",
+      "fragmentShader": "vulkanmotion:copy"
+    }
+  ]
+}

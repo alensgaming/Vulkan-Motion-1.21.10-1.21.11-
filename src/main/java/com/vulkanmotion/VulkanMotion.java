@@ -41,7 +41,7 @@ public class VulkanMotion implements ClientModInitializer {
             LOGGER.info("Renderer: {}", RendererDetector.detect());
             LOGGER.info("Vulkan-safe: {}", RendererDetector.checkSafeToRender());
             framebufferManager = new FramebufferManager();
-            motionBlurPipeline = new MotionBlurPipeline(framebufferManager);
+            motionBlurPipeline = new MotionBlurPipeline();
             registerKeybinds();
             initialized = true;
             LOGGER.info("Vulkan Motion initialized successfully");

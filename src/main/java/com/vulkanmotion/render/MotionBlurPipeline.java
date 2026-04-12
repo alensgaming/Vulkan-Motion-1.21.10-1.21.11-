@@ -20,7 +20,7 @@ import java.util.Arrays;
 public class MotionBlurPipeline {
     private static final Logger LOGGER = LoggerFactory.getLogger("VulkanMotion.MotionBlurPipeline");
 
-    private static final Identifier VELOCITY_BLUR_EFFECT = Identifier.parse("vulkanmotion:velocity_blur");
+    private static final Identifier MOTION_BLUR_SHADER = Identifier.parse("vulkanmotion:motion_blur");
     private static final Identifier[] DIRECTIONAL_EFFECTS_8 = new Identifier[] {
         Identifier.parse("vulkanmotion:motion_blur_e"),
         Identifier.parse("vulkanmotion:motion_blur_ne"),
@@ -55,13 +55,13 @@ public class MotionBlurPipeline {
     private static final float MIN_VELOCITY_THRESHOLD = 0.01f;
     private static final float MAX_VELOCITY_CLAMP = 0.5f;
     private static final float CAMERA_SHAKE_SENSITIVITY = 2.5f;
-    private static final float HISTORY_BLEND_FACTOR = 0.4f;
     private static final float MAX_EXPECTED_MOTION = 1.0f;
     private static final float MOTION_CURVE_POWER = 0.6f;
     private static final float MIN_BLUR_FLOOR = 0.02f;
 
-    private final FramebufferManager framebufferManager;
     private final Minecraft client;
+    private PostChain cachedPostChain = null;
+    private Identifier cachedEffectId = null;
 
     private final VelocityFrame[] historyBuffer;
     private int historyIndex = 0;
@@ -69,8 +69,6 @@ public class MotionBlurPipeline {
 
     private boolean enabled = false;
     private float smoothedIntensity = 0.0f;
-    private int appliedBlurRadius = 0;
-    private int originalMenuBlur = -1;
 
     private float currentVelocityX = 0.0f;
     private float currentVelocityY = 0.0f;
@@ -88,9 +86,8 @@ public class MotionBlurPipeline {
     private int unstableFrameCount = 0;
     private boolean failSafeTriggered = false;
 
-    public MotionBlurPipeline(FramebufferManager framebufferManager) {
+    public MotionBlurPipeline() {
         this.client = Minecraft.getInstance();
-        this.framebufferManager = framebufferManager;
         int maxHistory = Math.min(3, ModConfig.get().maxHistoryFrames);
         this.historyBuffer = new VelocityFrame[maxHistory];
         for (int i = 0; i < maxHistory; i++) {
@@ -101,7 +98,8 @@ public class MotionBlurPipeline {
     public void onWorldRender() {
         ModConfig config = ModConfig.get();
         if (!config.enabled) {
-            disableAndRestore();
+            disabled = true;
+            smoothedIntensity = 0.0f;
             return;
         }
 
@@ -225,7 +223,7 @@ public class MotionBlurPipeline {
         float strafeMove = moveX * (float) Math.cos(yawRad) - moveZ * (float) Math.sin(yawRad);
 
         ModConfig config = ModConfig.get();
-        float velocityX = (-yawRad * 20.0f + strafeMove * 30.0f) * config.velocityScale;
+        float velocityX = (-yawDelta * 20.0f + strafeMove * 30.0f) * config.velocityScale;
         float velocityY = (pitchDelta - moveY * 20.0f) * config.velocityScale;
 
         currentVelocityX = clamp(-MAX_VELOCITY_CLAMP, MAX_VELOCITY_CLAMP, velocityX);
@@ -277,13 +275,9 @@ public class MotionBlurPipeline {
         historyCount = Math.min(historyCount + 1, maxHistory);
     }
 
-    private boolean hasVelocityForBlur() {
+    private boolean hasVelocity() {
         float velocityMagnitude = (float) Math.sqrt(smoothedVelocityX * smoothedVelocityX + smoothedVelocityY * smoothedVelocityY);
         return velocityMagnitude > MIN_VELOCITY_THRESHOLD;
-    }
-
-    public boolean shouldApplyBlur() {
-        return enabled && smoothedIntensity > MIN_VELOCITY_THRESHOLD && hasVelocityForBlur();
     }
 
     private float computeBlurIntensity(ModConfig config) {
@@ -304,58 +298,38 @@ public class MotionBlurPipeline {
         return clamp(0.0f, 1.0f, finalIntensity);
     }
 
+    public boolean shouldApplyBlur() {
+        return smoothedIntensity > MIN_VELOCITY_THRESHOLD;
+    }
+
     public void applyBlur() {
         if (!shouldApplyBlur()) {
-            restoreMenuBlurSetting();
             return;
         }
         if (!RenderSystem.isOnRenderThread()) return;
 
         try {
-            int blurRadius = Math.round(smoothedIntensity * 14.0f);
-            blurRadius = Math.max(1, Math.min(14, blurRadius));
+            int directions = ModConfig.get().blurDirections;
+            Identifier effectId = pickDirectionalEffect(smoothedVelocityX, smoothedVelocityY, directions);
 
-            applyDirectionalBlur(blurRadius);
-        } catch (Exception e) {
-            LOGGER.error("Error applying blur", e);
-            disableAndRestore();
-        }
-    }
+            if (cachedEffectId == null || !cachedEffectId.equals(effectId)) {
+                cachedPostChain = null;
+            }
 
-    private void captureOriginalMenuBlurIfNeeded() {
-        if (originalMenuBlur < 0 && client.options != null) {
-            originalMenuBlur = client.options.getMenuBackgroundBlurriness();
-        }
-    }
+            if (cachedPostChain == null) {
+                cachedPostChain = client.getShaderManager().getPostChain(effectId, LevelTargetBundle.MAIN_TARGETS);
+                cachedEffectId = effectId;
+            }
 
-    private void applyDirectionalBlur(int blurRadius) {
-        if (!RenderSystem.isOnRenderThread()) return;
-
-        if (blurRadius <= 0) {
-            restoreMenuBlurSetting();
-            return;
-        }
-
-        captureOriginalMenuBlurIfNeeded();
-
-        if (appliedBlurRadius != blurRadius) {
-            client.options.menuBackgroundBlurriness().set(blurRadius);
-            appliedBlurRadius = blurRadius;
-        }
-
-        int directions = ModConfig.get().blurDirections;
-        Identifier effectId = pickDirectionalEffect(smoothedVelocityX, smoothedVelocityY, directions);
-
-        try {
-            PostChain postChain = client.getShaderManager().getPostChain(effectId, LevelTargetBundle.MAIN_TARGETS);
-            if (postChain != null) {
+            if (cachedPostChain != null) {
                 RenderTarget mainTarget = client.getMainRenderTarget();
                 if (mainTarget != null) {
-                    postChain.process(mainTarget, GraphicsResourceAllocator.UNPOOLED);
+                    cachedPostChain.process(mainTarget, GraphicsResourceAllocator.UNPOOLED);
                 }
             }
         } catch (Exception e) {
-            LOGGER.warn("Directional blur failed", e);
+            LOGGER.error("Error applying blur", e);
+            cachedPostChain = null;
         }
     }
 
@@ -370,24 +344,9 @@ public class MotionBlurPipeline {
         return directions == 16 ? DIRECTIONAL_EFFECTS_16[index] : DIRECTIONAL_EFFECTS_8[index];
     }
 
-    private void restoreMenuBlurSetting() {
-        if (client.options == null) return;
-        if (originalMenuBlur >= 0) {
-            int current = client.options.getMenuBackgroundBlurriness();
-            if (current != originalMenuBlur) {
-                client.options.menuBackgroundBlurriness().set(originalMenuBlur);
-            }
-        }
-        appliedBlurRadius = 0;
-    }
-
-    private void disableAndRestore() {
-        enabled = false;
-        smoothedIntensity = 0.0f;
-        restoreMenuBlurSetting();
-    }
-
     public void onResize() {
+        cachedPostChain = null;
+        cachedEffectId = null;
     }
 
     public void resetAccumulator() {
@@ -404,13 +363,13 @@ public class MotionBlurPipeline {
         historyIndex = 0;
         historyCount = 0;
         smoothedIntensity = 0.0f;
-        appliedBlurRadius = 0;
         hasPreviousState = false;
         smoothedVelocityX = 0.0f;
         smoothedVelocityY = 0.0f;
         cameraShakeIntensity = 0.0f;
         smoothedShake = 0.0f;
-        restoreMenuBlurSetting();
+        cachedPostChain = null;
+        cachedEffectId = null;
     }
 
     public void onWorldChange() {
@@ -463,6 +422,16 @@ public class MotionBlurPipeline {
 
     private float clamp(float min, float max, float val) {
         return Math.max(min, Math.min(max, val));
+    }
+
+    private boolean disabled = false;
+
+    public void setDisabled(boolean disabled) {
+        this.disabled = disabled;
+    }
+
+    public boolean isDisabled() {
+        return disabled;
     }
 
     private static class VelocityFrame {
