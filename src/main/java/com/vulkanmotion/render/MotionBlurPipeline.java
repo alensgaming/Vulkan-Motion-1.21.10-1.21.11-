@@ -3,7 +3,13 @@ package com.vulkanmotion.render;
 import com.vulkanmotion.config.ModConfig;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
+import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.resource.GraphicsResourceAllocator;
+import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.PostChain;
+import net.minecraft.client.renderer.LevelTargetBundle;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.Level;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -283,7 +289,65 @@ public class MotionBlurPipeline {
         return smoothedIntensity > MIN_VELOCITY_THRESHOLD;
     }
 
+    private static final Identifier[] DIRECTIONAL_EFFECTS = new Identifier[] {
+        Identifier.parse("vulkanmotion:motion_blur_e"),
+        Identifier.parse("vulkanmotion:motion_blur_ne"),
+        Identifier.parse("vulkanmotion:motion_blur_n"),
+        Identifier.parse("vulkanmotion:motion_blur_nw"),
+        Identifier.parse("vulkanmotion:motion_blur_w"),
+        Identifier.parse("vulkanmotion:motion_blur_sw"),
+        Identifier.parse("vulkanmotion:motion_blur_s"),
+        Identifier.parse("vulkanmotion:motion_blur_se"),
+        Identifier.parse("vulkanmotion:motion_blur_ene"),
+        Identifier.parse("vulkanmotion:motion_blur_nne"),
+        Identifier.parse("vulkanmotion:motion_blur_nnw"),
+        Identifier.parse("vulkanmotion:motion_blur_wnw"),
+        Identifier.parse("vulkanmotion:motion_blur_ssw"),
+        Identifier.parse("vulkanmotion:motion_blur_sse"),
+        Identifier.parse("vulkanmotion:motion_blur_ese")
+    };
+
+    private net.minecraft.client.renderer.PostChain cachedPostChain = null;
+
     public void applyBlur() {
+        if (!shouldApplyBlur()) return;
+        
+        try {
+            float velX = smoothedVelocityX;
+            float velY = smoothedVelocityY;
+            
+            LOGGER.debug("Applying blur: vel=({},{}), intensity={}", velX, velY, smoothedIntensity);
+            
+            float angle = 0;
+            if (Math.abs(velX) > 0.0001f || Math.abs(velY) > 0.0001f) {
+                angle = (float) Math.toDegrees(Math.atan2(velY, velX));
+            }
+            
+            int index = Math.round(angle / 22.5f);
+            index = ((index % 16) + 16) % 16;
+            
+            Identifier effectId = DIRECTIONAL_EFFECTS[index % DIRECTIONAL_EFFECTS.length];
+            
+            if (cachedPostChain == null) {
+                cachedPostChain = client.getShaderManager().getPostChain(effectId, LevelTargetBundle.MAIN_TARGETS);
+                LOGGER.info("Loaded blur shader: {}, intensity={}", effectId, smoothedIntensity);
+            }
+            
+            if (cachedPostChain == null) {
+                LOGGER.warn("PostChain is null for: {}", effectId);
+                return;
+            }
+            
+            RenderTarget target = client.getMainRenderTarget();
+            if (target != null) {
+                cachedPostChain.process(target, GraphicsResourceAllocator.UNPOOLED);
+            } else {
+                LOGGER.warn("Main render target is null");
+            }
+        } catch (Exception e) {
+            LOGGER.error("Error applying blur", e);
+            cachedPostChain = null;
+        }
     }
 
     public void onResize() {
