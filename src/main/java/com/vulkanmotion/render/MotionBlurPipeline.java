@@ -307,46 +307,6 @@ public class MotionBlurPipeline {
     private int lastRadius = -1;
 
     public void applyBlur() {
-        if (!shouldApplyBlur()) return;
-        
-        try {
-            float velX = smoothedVelocityX;
-            float velY = smoothedVelocityY;
-            
-            float angle = 0;
-            if (Math.abs(velX) > 0.0001f || Math.abs(velY) > 0.0001f) {
-                angle = (float) Math.toDegrees(Math.atan2(velY, velX));
-            }
-            
-            int dirIndex = Math.round(angle / 22.5f);
-            dirIndex = ((dirIndex % 16) + 16) % 16;
-            
-            float radiusFloat = smoothedIntensity * 10.0f;
-            int radius = (int) radiusFloat;
-            if (radius < 1) radius = 1;
-            if (radius > 10) radius = 10;
-            
-            Identifier effectId = Identifier.parse("vulkanmotion:motion_blur_" + getDirectionName(dirIndex) + "_" + radius);
-            
-            if (cachedPostChain == null || lastRadius != radius) {
-                cachedPostChain = client.getShaderManager().getPostChain(effectId, LevelTargetBundle.MAIN_TARGETS);
-                lastRadius = radius;
-                LOGGER.debug("Loaded blur shader: {} radius={}", effectId, radius);
-            }
-            
-            if (cachedPostChain == null) {
-                return;
-            }
-            
-            RenderTarget target = client.getMainRenderTarget();
-            if (target != null) {
-                cachedPostChain.process(target, GraphicsResourceAllocator.UNPOOLED);
-            }
-        } catch (Exception e) {
-            LOGGER.error("Error applying blur", e);
-            cachedPostChain = null;
-            lastRadius = -1;
-        }
     }
     
     private String getDirectionName(int index) {
