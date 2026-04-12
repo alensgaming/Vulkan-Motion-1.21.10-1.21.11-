@@ -23,7 +23,7 @@ A cinematic motion blur mod for Minecraft with Vulkan support ✨
 
 ## Installation 📥
 
-1. Download from [Modrinth](https://modrinth.com/mod/vulkanmotion) or [GitHub Releases](https://github.com/yourusername/vulkanmotion/releases)
+1. Download from [Modrinth](https://modrinth.com/mod/vulkan-motion) or [GitHub Releases](https://github.com/PavitraXD/Vulkan-Motion)
 2. Drop into your `mods` folder
 3. Launch Minecraft with Fabric 1.21.11+
 4. Press `V` to open config 🎛️
@@ -36,11 +36,12 @@ A cinematic motion blur mod for Minecraft with Vulkan support ✨
 
 ## Showcase 🎬
 
-> Add your screenshots/gifs here
+![Preview](https://cdn.modrinth.com/data/cached_images/5b527976f60684e17b0dcb134cf8f966ad616f70_0.webp)
 
 ## License 📄
 
 MIT License - free to use, modify, and distribute!
+Don't Forget To Give Credits.
 
 ---
 

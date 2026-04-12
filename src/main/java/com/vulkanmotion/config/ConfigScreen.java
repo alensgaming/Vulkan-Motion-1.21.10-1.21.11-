@@ -28,6 +28,8 @@ public class ConfigScreen {
             .setDefaultValue(50).setSaveConsumer(v -> config.blurStrength = v).build());
         general.addEntry(eb.startIntSlider(Component.literal("Blur Directions"), config.blurDirections, 8, 16)
             .setDefaultValue(16).setSaveConsumer(v -> config.blurDirections = v).build());
+        general.addEntry(eb.startFloatField(Component.literal("Motion Threshold"), config.motionThreshold)
+            .setDefaultValue(0.1f).setMin(0.05f).setMax(0.3f).setSaveConsumer(v -> config.motionThreshold = v).build());
 
         ConfigCategory triggers = builder.getOrCreateCategory(Component.literal("Triggers"));
         triggers.addEntry(eb.startBooleanToggle(Component.literal("Reset on UI"), config.resetOnUI)

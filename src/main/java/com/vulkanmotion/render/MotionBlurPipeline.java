@@ -10,6 +10,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.LevelTargetBundle;
 import net.minecraft.client.renderer.PostChain;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.Level;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -18,8 +19,10 @@ public class MotionBlurPipeline {
     private static final Logger LOGGER = LoggerFactory.getLogger("VulkanMotion.MotionBlurPipeline");
 
     private static final double TELEPORT_THRESHOLD = 10.0;
-    private static final float MOTION_DEADZONE = 0.03f;
     private static final int MAX_MENU_BLUR_RADIUS = 14;
+    private static final float MIN_VELOCITY_FOR_BLUR = 0.15f;
+    private static final float SUDDEN_MOTION_THRESHOLD = 0.8f;
+    private static final int IDLE_FRAMES_TO_RESET = 3;
 
     private static final Identifier MOTION_BLUR_SHADER = Identifier.parse("vulkanmotion:motion_blur");
 
@@ -66,9 +69,14 @@ public class MotionBlurPipeline {
     private float directionX = 0.0f;
     private float directionY = 0.0f;
     private float motionMagnitude = 0.0f;
+    private float prevMotionMagnitude = 0.0f;
+    private int idleFrameCounter = 0;
 
     private double lastCamX, lastCamY, lastCamZ;
     private float lastYaw, lastPitch;
+    private Level lastDimension = null;
+    private float lastFrameTime = 16.67f;
+    private float avgFrameTime = 16.67f;
 
     public MotionBlurPipeline(FramebufferManager framebufferManager) {
         this.client = Minecraft.getInstance();
@@ -86,41 +94,92 @@ public class MotionBlurPipeline {
             return;
         }
 
+        trackFrameTime();
+        
+        if (checkSuddenMotion()) {
+            resetAccumulator();
+            return;
+        }
+
         enabled = true;
         sampleMotionVector();
 
         float targetBlur = computeTargetIntensity(config);
-        float smoothing = 0.2f;
-        smoothedIntensity += (targetBlur - smoothedIntensity) * smoothing;
+        
+        float motionDelta = Math.abs(motionMagnitude - prevMotionMagnitude);
+        
+        if (motionMagnitude < config.motionThreshold) {
+            idleFrameCounter++;
+            if (idleFrameCounter >= IDLE_FRAMES_TO_RESET) {
+                smoothedIntensity = 0.0f;
+            }
+        } else {
+            idleFrameCounter = 0;
+            float smoothing = motionDelta > 0.3f ? 0.4f : 0.2f;
+            smoothedIntensity += (targetBlur - smoothedIntensity) * smoothing;
+        }
+        
         smoothedIntensity = clamp01(smoothedIntensity);
+        prevMotionMagnitude = motionMagnitude;
+    }
+
+    private void trackFrameTime() {
+        float currentFrameTime = 1000.0f / Math.max(1, client.getFps());
+        float frameVariance = Math.abs(currentFrameTime - avgFrameTime);
+        
+        if (frameVariance > avgFrameTime * 2.0f) {
+            resetAccumulator();
+        }
+        
+        avgFrameTime = avgFrameTime * 0.9f + currentFrameTime * 0.1f;
+        lastFrameTime = currentFrameTime;
+    }
+
+    private boolean checkSuddenMotion() {
+        float motionDelta = Math.abs(motionMagnitude - prevMotionMagnitude);
+        return motionDelta > SUDDEN_MOTION_THRESHOLD;
     }
 
     private boolean checkResetConditions() {
         ModConfig config = ModConfig.get();
+        
         if (client.screen != null && config.shouldResetOnUI()) return true;
+        
         if (client.player != null && config.shouldResetOnTeleport()) {
             double dx = client.player.getX() - lastCamX;
             double dy = client.player.getY() - lastCamY;
             double dz = client.player.getZ() - lastCamZ;
-            if ((dx * dx + dy * dy + dz * dz) > TELEPORT_THRESHOLD * TELEPORT_THRESHOLD) return true;
+            if ((dx * dx + dy * dy + dz * dz) > TELEPORT_THRESHOLD * TELEPORT_THRESHOLD) {
+                return true;
+            }
             lastCamX = client.player.getX();
             lastCamY = client.player.getY();
             lastCamZ = client.player.getZ();
         }
+        
+        Level currentDimension = client.level;
+        if (currentDimension != null && lastDimension != null && currentDimension != lastDimension) {
+            return true;
+        }
+        lastDimension = currentDimension;
+        
         return false;
     }
 
     public boolean shouldApplyBlur() {
-        return enabled && smoothedIntensity > MOTION_DEADZONE;
+        ModConfig config = ModConfig.get();
+        return enabled && motionMagnitude >= config.motionThreshold && smoothedIntensity > MIN_VELOCITY_FOR_BLUR;
     }
 
     public void applyBlur() {
-        if (!shouldApplyBlur()) return;
+        if (!shouldApplyBlur()) {
+            restoreMenuBlurSetting();
+            return;
+        }
         if (!RenderSystem.isOnRenderThread()) return;
 
         try {
-            float directionalWeight = motionMagnitude;
-            if (directionalWeight <= MOTION_DEADZONE) {
+            if (motionMagnitude < ModConfig.get().motionThreshold) {
                 restoreMenuBlurSetting();
                 return;
             }
@@ -198,9 +257,12 @@ public class MotionBlurPipeline {
         float base = config.getBlurFactor();
         float velocity = motionMagnitude;
         
+        float quadraticCurve = velocity * velocity;
+        float cinematicCurve = (float) Math.pow(quadraticCurve, 1.5);
+        
         float velocityBoost = 1.0f + (velocity * 0.5f);
         
-        return clamp01(base * velocity * velocityBoost);
+        return clamp01(base * cinematicCurve * velocityBoost);
     }
 
     private void sampleMotionVector() {
@@ -237,25 +299,21 @@ public class MotionBlurPipeline {
         double dy = py - lastCamY;
         double dz = pz - lastCamZ;
 
-        float forwardMove = (float) (dx * -Math.sin(Math.toRadians(yaw)) + dz * -Math.cos(Math.toRadians(yaw)));
-        float rightMove = (float) (dx * Math.cos(Math.toRadians(yaw)) - dz * Math.sin(Math.toRadians(yaw)));
-        float verticalMove = (float) dy;
-        
         boolean isSprinting = client.player.isSprinting();
         float sprintBoost = isSprinting ? 1.4f : 1.0f;
 
-        float screenX = -dyaw * 1.2f + rightMove * 20.0f * sprintBoost;
-        float screenY = dpitch * 1.0f - verticalMove * 15.0f;
+        float screenX = -dyaw * 1.2f + (float)dx * 20.0f * sprintBoost;
+        float screenY = dpitch * 1.0f - (float)dy * 15.0f;
 
         float magnitude = (float) Math.sqrt(screenX * screenX + screenY * screenY);
         float targetMagnitude = clamp01(magnitude / 25.0f);
-        
-        motionMagnitude = motionMagnitude + (targetMagnitude - motionMagnitude) * 0.3f;
         
         if (magnitude > 0.0001f) {
             directionX = screenX / magnitude;
             directionY = screenY / magnitude;
         }
+
+        motionMagnitude = targetMagnitude;
 
         lastCamX = px;
         lastCamY = py;
@@ -281,11 +339,12 @@ public class MotionBlurPipeline {
         directionX = 0.0f;
         directionY = 0.0f;
         motionMagnitude = 0.0f;
+        prevMotionMagnitude = 0.0f;
+        idleFrameCounter = 0;
         restoreMenuBlurSetting();
     }
 
     public void onResize() {
-        // No-op.
     }
 
     public void resetAccumulator() {
@@ -295,6 +354,8 @@ public class MotionBlurPipeline {
         directionX = 0.0f;
         directionY = 0.0f;
         motionMagnitude = 0.0f;
+        prevMotionMagnitude = 0.0f;
+        idleFrameCounter = 0;
         if (client.player != null) {
             lastCamX = client.player.getX();
             lastCamY = client.player.getY();
@@ -305,11 +366,15 @@ public class MotionBlurPipeline {
         restoreMenuBlurSetting();
     }
 
-    public void onWorldChange() { resetAccumulator(); }
+    public void onWorldChange() {
+        resetAccumulator();
+        lastDimension = null;
+    }
 
     public void onDisconnect() {
         resetAccumulator();
         enabled = false;
+        lastDimension = null;
     }
 
     public boolean isEnabled() { return enabled; }

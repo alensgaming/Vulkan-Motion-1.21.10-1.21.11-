@@ -22,6 +22,7 @@ public class ModConfig {
     public boolean enabled = true;
     public int blurStrength = 50;
     public int blurDirections = 16;
+    public float motionThreshold = 0.1f;
     public boolean resetOnUI = true;
     public boolean resetOnTeleport = true;
 
@@ -40,9 +41,10 @@ public class ModConfig {
         enabled = Boolean.parseBoolean(props.getProperty("enabled", "true"));
         blurStrength = parseIntSafe(props.getProperty("blurStrength"), 50, 0, 100);
         blurDirections = parseIntSafe(props.getProperty("blurDirections"), 16, 8, 16);
+        motionThreshold = parseFloatSafe(props.getProperty("motionThreshold"), 0.1f, 0.05f, 0.3f);
         resetOnUI = Boolean.parseBoolean(props.getProperty("resetOnUI", "true"));
         resetOnTeleport = Boolean.parseBoolean(props.getProperty("resetOnTeleport", "true"));
-        LOGGER.info("Config loaded: enabled={}, blurStrength={}", enabled, blurStrength);
+        LOGGER.info("Config loaded: enabled={}, blurStrength={}, threshold={}", enabled, blurStrength, motionThreshold);
     }
 
     public void save() {
@@ -50,6 +52,7 @@ public class ModConfig {
         props.setProperty("enabled", String.valueOf(enabled));
         props.setProperty("blurStrength", String.valueOf(blurStrength));
         props.setProperty("blurDirections", String.valueOf(blurDirections));
+        props.setProperty("motionThreshold", String.valueOf(motionThreshold));
         props.setProperty("resetOnUI", String.valueOf(resetOnUI));
         props.setProperty("resetOnTeleport", String.valueOf(resetOnTeleport));
         try (OutputStream out = Files.newOutputStream(CONFIG_PATH)) {
