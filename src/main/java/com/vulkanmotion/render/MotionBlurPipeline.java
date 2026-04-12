@@ -264,16 +264,17 @@ public class MotionBlurPipeline {
 
     private boolean hasVelocity() {
         float velocityMagnitude = (float) Math.sqrt(smoothedVelocityX * smoothedVelocityX + smoothedVelocityY * smoothedVelocityY);
-        return velocityMagnitude > 0.3f;
+        return velocityMagnitude > MIN_VELOCITY_THRESHOLD;
     }
 
     private float computeBlurIntensity(ModConfig config) {
-        float rotationMagnitude = cameraShakeIntensity;
-        return rotationMagnitude * 0.5f;
+        float velocityMagnitude = (float) Math.sqrt(smoothedVelocityX * smoothedVelocityX + smoothedVelocityY * smoothedVelocityY);
+        float motionNorm = clamp(0.0f, 1.0f, velocityMagnitude / MAX_EXPECTED_MOTION);
+        return motionNorm * config.getBlurFactor();
     }
 
     public boolean shouldApplyBlur() {
-        return cameraShakeIntensity > 0.5f;
+        return hasVelocity();
     }
 
     private static final Identifier[] DIRECTIONAL_EFFECTS = new Identifier[] {
