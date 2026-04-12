@@ -264,25 +264,16 @@ public class MotionBlurPipeline {
 
     private boolean hasVelocity() {
         float velocityMagnitude = (float) Math.sqrt(smoothedVelocityX * smoothedVelocityX + smoothedVelocityY * smoothedVelocityY);
-        return velocityMagnitude > MIN_VELOCITY_THRESHOLD;
+        return velocityMagnitude > 0.3f;
     }
 
     private float computeBlurIntensity(ModConfig config) {
-        float velocityMagnitude = (float) Math.sqrt(smoothedVelocityX * smoothedVelocityX + smoothedVelocityY * smoothedVelocityY);
-
-        float motionNorm = clamp(0.0f, 1.0f, velocityMagnitude / MAX_EXPECTED_MOTION);
-        
-        float baseIntensity = motionNorm;
-
-        float shakeBoost = 1.0f + (cameraShakeIntensity * config.shakeSensitivity * 0.5f);
-
-        float finalIntensity = baseIntensity * config.getBlurFactor() * shakeBoost;
-
-        return clamp(0.0f, 1.0f, finalIntensity);
+        float rotationMagnitude = cameraShakeIntensity;
+        return rotationMagnitude * 0.5f;
     }
 
     public boolean shouldApplyBlur() {
-        return smoothedIntensity > 0.05f;
+        return cameraShakeIntensity > 0.5f;
     }
 
     private static final Identifier[] DIRECTIONAL_EFFECTS = new Identifier[] {
@@ -303,16 +294,15 @@ public class MotionBlurPipeline {
         Identifier.parse("vulkanmotion:motion_blur_ese")
     };
 
-    private static final Identifier BLUR_EFFECT = Identifier.parse("vulkanmotion:motion_blur_e_4");
+    private static final Identifier BLUR_EFFECT = Identifier.parse("vulkanmotion:motion_blur_e_1");
     private net.minecraft.client.renderer.PostChain cachedPostChain = null;
 
     public void applyBlur() {
         if (!shouldApplyBlur()) return;
+        if (cachedPostChain != null) return;
         
         try {
-            if (cachedPostChain == null) {
-                cachedPostChain = client.getShaderManager().getPostChain(BLUR_EFFECT, LevelTargetBundle.MAIN_TARGETS);
-            }
+            cachedPostChain = client.getShaderManager().getPostChain(BLUR_EFFECT, LevelTargetBundle.MAIN_TARGETS);
             
             if (cachedPostChain != null) {
                 RenderTarget target = client.getMainRenderTarget();
