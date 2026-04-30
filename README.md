@@ -13,7 +13,10 @@ It might lag Or Cause Bug because Its In Alpha Please report Bug
 - ⚡ **Smart Triggers** - Auto-reset on UI, teleport
 - 🎨 **Vulkan Ready** - Works with VulkanMod
 
-##
+## Dependancies
+-This Mod Has No Dependanies
+
+## 
 
 ## Config Options ⚙️
 
